@@ -119,6 +119,8 @@ mooncast-ios/
 
 AltStore 也可以：Windows 上装 AltServer（同样需要 iTunes/iCloud 桌面版），把 IPA 发给 AltStore 安装，同一 Wi‑Fi 下可自动续签。
 
+> 已用 **LiveContainer** 的话：不需要再走 Sideloadly，直接把 `dist/MoonCast-unsigned.ipa`（或 Actions 产物里的 `MoonCast-unsigned.ipa`）导入 LiveContainer 安装即可（LiveContainer 会用它自身的证书重签）。
+
 > 安装时如果 Sideloadly 报 bundle id 冲突或需要改包名，把 `project.yml` 里的 `PRODUCT_BUNDLE_IDENTIFIER` 改成你自己的（例如 `com.yourname.mooncast.ios`）再重新构建。
 
 ## 6. 首次使用
