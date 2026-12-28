@@ -784,7 +784,7 @@ final class NativePlayerViewController: UIViewController {
 
         let snapshot = makeCurrentSnapshot()
         let sessionId = activeSessionId.nonEmpty ?? payload.sessionId
-        let shouldDestroyPreview = payload.mode == "preview" && payload.mediaId <= 0 && sessionId?.nonEmpty != nil
+        let shouldDestroyPreview = payload.mode == "preview" && payload.mediaId <= 0 && sessionId.nonEmpty != nil
         let episodeName = currentEpisodeName
         let mediaKey = payload.mediaKey
 
@@ -810,7 +810,7 @@ final class NativePlayerViewController: UIViewController {
                     )
                 }
                 var destroyed = false
-                if shouldDestroyPreview, let sid = sessionId?.nonEmpty {
+                if shouldDestroyPreview, let sid = sessionId.nonEmpty {
                     destroyed = await api.destroyPreview(sessionId: sid)
                 }
                 let result = PlayerResult(
@@ -818,7 +818,7 @@ final class NativePlayerViewController: UIViewController {
                     positionSec: snapshot.position,
                     durationSec: snapshot.duration,
                     episodeName: episodeName,
-                    sessionId: sessionId ?? "",
+                    sessionId: sessionId,
                     previewDestroyed: destroyed
                 )
                 finish?(result)
