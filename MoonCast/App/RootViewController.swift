@@ -8,7 +8,6 @@ final class RootViewController: UIViewController {
     override var childForStatusBarStyle: UIViewController? { currentChild }
     override var childForStatusBarHidden: UIViewController? { currentChild }
     override var childForHomeIndicatorAutoHidden: UIViewController? { currentChild }
-    override var childForSupportedInterfaceOrientations: UIViewController? { currentChild }
 
     /// The web shell stays portrait; a presented native player controls its own orientation.
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
