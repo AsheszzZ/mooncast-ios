@@ -77,6 +77,12 @@ struct PlayerOverlayView: View {
                         .foregroundColor(Color.white.opacity(0.72))
                         .lineLimit(1)
                 }
+                if !model.streamLabel.isEmpty && !model.isLoading {
+                    Text(shortQualityLabel(model.streamLabel))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundColor(Theme.accent.opacity(0.9))
+                        .lineLimit(1)
+                }
             }
             Spacer(minLength: 6)
             qualityButton
@@ -266,11 +272,16 @@ struct PlayerOverlayView: View {
             model.onUserInteraction?()
             model.onToggleFullscreen?()
         }) {
-            Image(systemName: model.isLandscape ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                .font(.system(size: 13, weight: .bold))
-                .foregroundColor(.white)
-                .frame(width: 34, height: 30)
-                .background(Capsule().fill(Color.white.opacity(0.14)))
+            HStack(spacing: 4) {
+                Image(systemName: model.isLandscape ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 12, weight: .bold))
+                Text(model.isLandscape ? "竖屏" : "全屏")
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .foregroundColor(.white)
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(Capsule().fill(Color.white.opacity(0.16)))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(model.isLandscape ? "恢复竖屏" : "横屏全屏")

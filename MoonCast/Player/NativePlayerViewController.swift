@@ -133,6 +133,19 @@ final class NativePlayerViewController: UIViewController {
         model.title = payload.title
         model.speed = 1.0
         startEpisode(index: currentIndex, resumeSec: resumePosition)
+
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleOrientationChanged),
+            name: UIDevice.orientationDidChangeNotification,
+            object: nil
+        )
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self, name: UIDevice.orientationDidChangeNotification, object: nil)
+        UIDevice.current.endGeneratingDeviceOrientationNotifications()
     }
 
     private func setupViews() {
@@ -714,12 +727,15 @@ final class NativePlayerViewController: UIViewController {
         scheduleAutoHide()
     }
 
+    @objc private func handleOrientationChanged() {
+        DispatchQueue.main.async { [weak self] in self?.updateOrientationState() }
+    }
+
     private func updateOrientationState() {
-        let landscape = view.window?.windowScene?.interfaceOrientation.isLandscape
-            ?? UIApplication.shared.connectedScenes
-                .compactMap { $0 as? UIWindowScene }
-                .first?.interfaceOrientation.isLandscape
-            ?? false
+        let scene = view.window?.windowScene
+            ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let landscape = scene?.interfaceOrientation.isLandscape
+            ?? UIDevice.current.orientation.isLandscape
         model.isLandscape = landscape
     }
 
@@ -727,21 +743,53 @@ final class NativePlayerViewController: UIViewController {
         super.viewWillTransition(to: size, with: coordinator)
         coordinator.animate(alongsideTransition: { [weak self] _ in
             self?.updateOrientationState()
+        }, completion: { [weak self] _ in
+            self?.updateOrientationState()
         })
     }
 
+    /// Mirrors Android `MoonCastPlayerActivity.onRotate()`:
+    /// toggles between sensor portrait and sensor landscape.
     private func toggleFullscreen() {
         let goLandscape = !model.isLandscape
         let target: UIInterfaceOrientationMask = goLandscape ? .landscape : .portrait
         allowedOrientations = target
         setNeedsUpdateOfSupportedInterfaceOrientations()
-        if let scene = view.window?.windowScene {
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations: target)) { [weak self] error in
-                DiagnosticLog.shared.warn("player", "requestGeometryUpdate failed: \(error.localizedDescription)")
-                self?.updateOrientationState()
+        // Immediate visual feedback on the button, corrected once the system confirms rotation.
+        model.isLandscape = goLandscape
+
+        let requestRotation = { [weak self] in
+            guard let self = self else { return }
+            let scene = self.view.window?.windowScene
+                ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+            guard let scene = scene else { return }
+            if #available(iOS 16.0, *) {
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: target)) { error in
+                    DiagnosticLog.shared.warn(
+                        "player",
+                        "requestGeometryUpdate(\(goLandscape ? "landscape" : "portrait")) failed: \(error.localizedDescription)"
+                    )
+                    DispatchQueue.main.async { [weak self] in self?.updateOrientationState() }
+                }
             }
         }
-        updateOrientationState()
+        requestRotation()
+
+        // Some container environments ignore the first geometry request during a transition.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+            guard let self = self, !self.isFinishing else { return }
+            self.updateOrientationState()
+            let scene = self.view.window?.windowScene
+                ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+            if let scene = scene, scene.interfaceOrientation.isLandscape != goLandscape {
+                DiagnosticLog.shared.info("player", "retry requestGeometryUpdate -> \(goLandscape ? "landscape" : "portrait")")
+                requestRotation()
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            guard let self = self, !self.isFinishing else { return }
+            self.updateOrientationState()
+        }
         resetAutoHide()
     }
 
@@ -881,11 +929,8 @@ final class NativePlayerViewController: UIViewController {
         teardownPlayerItem()
         teardownAll()
 
-        if model.isLandscape {
-            allowedOrientations = .portrait
-            setNeedsUpdateOfSupportedInterfaceOrientations()
-            view.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { _ in }
-        }
+        let wasLandscape = model.isLandscape
+        model.isLandscape = false
 
         let api = self.api
         let finish = self.onFinish
@@ -922,6 +967,11 @@ final class NativePlayerViewController: UIViewController {
         }
 
         dismiss(animated: true) {
+            if wasLandscape {
+                let scene = UIApplication.shared.connectedScenes
+                    .compactMap { $0 as? UIWindowScene }.first
+                scene?.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { _ in }
+            }
             finishWork()
         }
     }
