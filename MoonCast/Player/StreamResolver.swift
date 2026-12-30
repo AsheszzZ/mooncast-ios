@@ -1,6 +1,6 @@
 import Foundation
 
-struct ResolvedStream {
+struct ResolvedStream: Hashable {
     let url: URL
     let headers: [String: String]
     let label: String
