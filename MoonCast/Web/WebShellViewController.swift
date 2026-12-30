@@ -30,6 +30,8 @@ final class WebShellViewController: UIViewController {
         lastLightBackground ? .darkContent : .lightContent
     }
 
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = Theme.darkBackgroundUIColor

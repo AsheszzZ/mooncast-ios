@@ -74,6 +74,8 @@ final class NativePlayerViewController: UIViewController {
     private var currentEpisodeName: String = ""
     private var currentShareFid: String = ""
     private var activeSessionId: String = ""
+    private var selectedQualityId: String?
+    private var allowedOrientations: UIInterfaceOrientationMask = .allButUpsideDown
 
     private var resumePosition: Double = 0
     private var pendingSeekAfterReady: Double = 0
@@ -98,7 +100,7 @@ final class NativePlayerViewController: UIViewController {
 
     override var prefersStatusBarHidden: Bool { true }
     override var prefersHomeIndicatorAutoHidden: Bool { true }
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .allButUpsideDown }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { allowedOrientations }
 
     // MARK: - Lifecycle
 
@@ -147,6 +149,11 @@ final class NativePlayerViewController: UIViewController {
         host.didMove(toParent: self)
         overlayHost = host
 
+        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap))
+        doubleTap.numberOfTapsRequired = 2
+        doubleTap.cancelsTouchesInView = false
+        host.view.addGestureRecognizer(doubleTap)
+
         NSLayoutConstraint.activate([
             surfaceView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             surfaceView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -168,8 +175,11 @@ final class NativePlayerViewController: UIViewController {
         model.onNext = { [weak self] in self?.switchEpisode(by: 1) }
         model.onSelectEpisode = { [weak self] index in self?.selectEpisode(index) }
         model.onChangeSpeed = { [weak self] rate in self?.changeSpeed(rate) }
+        model.onSelectQuality = { [weak self] qualityId in self?.selectQuality(qualityId) }
+        model.onToggleFullscreen = { [weak self] in self?.toggleFullscreen() }
         model.onUserInteraction = { [weak self] in self?.resetAutoHide() }
         model.onSurfaceTap = { [weak self] in self?.handleSurfaceTap() }
+        updateOrientationState()
     }
 
     private func configureAudioSession() {
@@ -233,16 +243,25 @@ final class NativePlayerViewController: UIViewController {
                 self.currentResolvedFid = resolved.fid
                 self.currentEpisodeName = episode.displayName
                 self.currentShareFid = episode.shareFid
-                guard let stream = StreamResolver.pick(
-                    from: resolved.info,
-                    origin: self.origin,
-                    preferredQuality: AppSettings.shared.preferredQuality
-                ) else {
+                let options = StreamResolver.availableQualities(from: resolved.info, origin: self.origin)
+                guard !options.isEmpty else {
+                    self.showError(StreamResolver.unsupportedHint(for: resolved.info))
+                    return
+                }
+                let chosen = self.selectedQualityId.flatMap { id in options.first { $0.id == id } }
+                    ?? StreamResolver.selectInitial(
+                        options: options,
+                        info: resolved.info,
+                        preferredQuality: AppSettings.shared.preferredQuality
+                    )
+                guard let quality = chosen else {
                     self.showError(StreamResolver.unsupportedHint(for: resolved.info))
                     return
                 }
                 guard self.loadGeneration == generation else { return }
-                self.beginPlayback(with: stream)
+                self.model.qualityOptions = options
+                self.model.currentQualityId = quality.id
+                self.beginPlayback(with: quality.stream)
             } catch is CancellationError {
                 return
             } catch {
@@ -351,6 +370,9 @@ final class NativePlayerViewController: UIViewController {
         model.duration = 0
         model.isSeeking = false
         model.streamLabel = ""
+        model.qualityOptions = []
+        model.currentQualityId = ""
+        model.isSwitchingQuality = false
         model.episodeName = episode.displayName
         model.episodeRows = makeEpisodeRows()
         model.hasPrevious = currentIndex > 0
@@ -358,6 +380,7 @@ final class NativePlayerViewController: UIViewController {
         model.canShowEpisodeList = episodes.count > 1
         model.controlsVisible = true
         model.showEpisodes = false
+        model.showQualityPicker = false
         cancelAutoHide()
     }
 
@@ -381,7 +404,11 @@ final class NativePlayerViewController: UIViewController {
 
     // MARK: - AVPlayer setup
 
-    private func beginPlayback(with stream: ResolvedStream) {
+    private func beginPlayback(with stream: ResolvedStream, isQualitySwitch: Bool = false) {
+        teardownPlayerItem()
+        timeControlCancellable?.cancel()
+        timeControlCancellable = nil
+        didBecomeReadyForCurrentItem = false
         DiagnosticLog.shared.info(
             "player",
             "stream kind=\(stream.isHLS ? "hls" : "direct") label=\(stream.label) host=\(stream.url.host ?? "-")"
@@ -407,9 +434,12 @@ final class NativePlayerViewController: UIViewController {
         model.statusText = ""
         model.isBuffering = true
         model.errorMessage = nil
+        model.isSwitchingQuality = isQualitySwitch
         model.streamLabel = stream.label
-        model.duration = 0
-        model.position = 0
+        if !isQualitySwitch {
+            model.duration = 0
+            model.position = 0
+        }
         model.controlsVisible = true
 
         observe(item: item)
@@ -530,6 +560,7 @@ final class NativePlayerViewController: UIViewController {
 
     private func startPlayback() {
         guard let player = player else { return }
+        model.isSwitchingQuality = false
         player.playImmediately(atRate: Float(model.speed))
         scheduleAutoHide()
     }
@@ -656,6 +687,64 @@ final class NativePlayerViewController: UIViewController {
         resetAutoHide()
     }
 
+    /// Mirrors Android's `switchQuality(url, qualityKey)`: keep the current position and speed,
+    /// replace the AVPlayerItem with the newly selected resolution and resume from the same time.
+    private func selectQuality(_ qualityId: String) {
+        guard let option = model.qualityOptions.first(where: { $0.id == qualityId }),
+              qualityId != model.currentQualityId,
+              !isFinishing else { return }
+        let current = player?.currentItem?.currentTime().seconds ?? model.position
+        let resume = current.isFinite && current >= 0 ? current : 0
+        selectedQualityId = qualityId
+        model.currentQualityId = qualityId
+        pendingSeekAfterReady = resume
+        lastKnownPosition = resume
+        model.isSeeking = false
+        model.isSwitchingQuality = true
+        resetAutoHide()
+        beginPlayback(with: option.stream, isQualitySwitch: true)
+    }
+
+    // MARK: - Fullscreen / orientation
+
+    @objc private func handleDoubleTap() {
+        guard model.errorMessage == nil, !model.isLoading else { return }
+        toggleFullscreen()
+        model.controlsVisible = true
+        scheduleAutoHide()
+    }
+
+    private func updateOrientationState() {
+        let landscape = view.window?.windowScene?.interfaceOrientation.isLandscape
+            ?? UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .first?.interfaceOrientation.isLandscape
+            ?? false
+        model.isLandscape = landscape
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate(alongsideTransition: { [weak self] _ in
+            self?.updateOrientationState()
+        })
+    }
+
+    private func toggleFullscreen() {
+        let goLandscape = !model.isLandscape
+        let target: UIInterfaceOrientationMask = goLandscape ? .landscape : .portrait
+        allowedOrientations = target
+        setNeedsUpdateOfSupportedInterfaceOrientations()
+        if let scene = view.window?.windowScene {
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: target)) { [weak self] error in
+                DiagnosticLog.shared.warn("player", "requestGeometryUpdate failed: \(error.localizedDescription)")
+                self?.updateOrientationState()
+            }
+        }
+        updateOrientationState()
+        resetAutoHide()
+    }
+
     private func switchEpisode(by delta: Int) {
         let target = currentIndex + delta
         guard (0..<episodes.count).contains(target) else { return }
@@ -755,6 +844,7 @@ final class NativePlayerViewController: UIViewController {
         DiagnosticLog.shared.error("player", message)
         model.isLoading = false
         model.isBuffering = false
+        model.isSwitchingQuality = false
         model.isPlaying = false
         model.errorMessage = message
         model.controlsVisible = true
@@ -790,6 +880,12 @@ final class NativePlayerViewController: UIViewController {
 
         teardownPlayerItem()
         teardownAll()
+
+        if model.isLandscape {
+            allowedOrientations = .portrait
+            setNeedsUpdateOfSupportedInterfaceOrientations()
+            view.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { _ in }
+        }
 
         let api = self.api
         let finish = self.onFinish

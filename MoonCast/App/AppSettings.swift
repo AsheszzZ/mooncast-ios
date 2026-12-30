@@ -35,11 +35,11 @@ final class AppSettings {
         set { defaults.set(newValue, forKey: Keys.authToken) }
     }
 
-    /// "auto" | "1080p" | "720p" — which transcoded HLS stream the native player should prefer.
+    /// "auto" | "4k" | "1080p" | "720p" | "low" — which transcoded HLS stream the native player should prefer.
     var preferredQuality: String {
         get {
             let value = defaults.string(forKey: Keys.preferredQuality) ?? "auto"
-            return ["auto", "1080p", "720p"].contains(value) ? value : "auto"
+            return ["auto", "4k", "1080p", "720p", "low"].contains(value) ? value : "auto"
         }
         set { defaults.set(newValue, forKey: Keys.preferredQuality) }
     }

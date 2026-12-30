@@ -39,6 +39,13 @@ final class PlayerViewModel: ObservableObject {
     @Published var hasPrevious: Bool = false
     @Published var hasNext: Bool = false
     @Published var canShowEpisodeList: Bool = false
+    @Published var qualityOptions: [QualityOption] = []
+    @Published var currentQualityId: String = ""
+    @Published var showQualityPicker: Bool = false
+    @Published var isLandscape: Bool = false
+    @Published var isSwitchingQuality: Bool = false
+
+    var canShowQualityPicker: Bool { qualityOptions.count > 1 }
 
     var onClose: (() -> Void)?
     var onRetry: (() -> Void)?
@@ -48,6 +55,8 @@ final class PlayerViewModel: ObservableObject {
     var onNext: (() -> Void)?
     var onSelectEpisode: ((Int) -> Void)?
     var onChangeSpeed: ((Double) -> Void)?
+    var onSelectQuality: ((String) -> Void)?
+    var onToggleFullscreen: (() -> Void)?
     var onUserInteraction: (() -> Void)?
     var onSurfaceTap: (() -> Void)?
 }

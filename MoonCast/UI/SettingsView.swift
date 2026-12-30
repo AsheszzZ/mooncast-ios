@@ -105,19 +105,21 @@ struct SettingsView: View {
 
     private var playbackSection: some View {
         Section {
-            Picker("默认清晰度", selection: $quality) {
-                Text("自动").tag("auto")
-                Text("1080P").tag("1080p")
-                Text("720P").tag("720p")
+            Picker("默认起播画质", selection: $quality) {
+                Text("自动（服务端推荐）").tag("auto")
+                Text("4K 转码").tag("4k")
+                Text("1080P 转码").tag("1080p")
+                Text("720P 转码").tag("720p")
+                Text("流畅（最低档）").tag("low")
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.menu)
             .onChange(of: quality) { newValue in
                 AppSettings.shared.preferredQuality = newValue
             }
         } header: {
             Text("原生播放")
         } footer: {
-            Text("原生播放器优先使用服务端 HLS 转码流。“自动”会跟随服务端推荐清晰度（通常为 1080P）并选择最接近的档位。")
+            Text("起播画质与官方桌面端 / 安卓端一致；播放时点右上角画质胶囊可随时切换分辨率，切集自动沿用当前选择。支持横屏全屏（点右下角按钮或双击画面）。")
         }
     }
 

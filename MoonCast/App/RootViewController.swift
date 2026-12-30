@@ -6,6 +6,7 @@ final class RootViewController: UIViewController {
     private var currentChild: UIViewController?
 
     override var childForStatusBarStyle: UIViewController? { currentChild }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
 
     override func viewDidLoad() {
         super.viewDidLoad()

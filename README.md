@@ -3,8 +3,9 @@
 > 非官方、第三方编写的 iOS 客户端。界面复用 [月映 · MoonCast](https://github.com/xiaohui1/mooncast) 自带的响应式网页端（登录、发现、搜片、片库、追更、一起看控制台等功能与网页端 100% 同步），通过与官方 Android 客户端相同的 `window.MoonCastNative` 桥接契约，把播放、选集、进度上报交给 iOS 原生播放器（AVPlayer）。
 
 - 协议：AGPL-3.0（与上游月映保持一致）
-- 平台：iPhone，iOS 16.0+，竖屏/横屏
-- 构建产物：未签名 IPA（用 Sideloadly / AltStore 配合自己的 Apple ID 侧载）
+- 平台：iPhone，iOS 16.0+（网页壳竖屏，原生播放器支持横屏全屏）
+- 当前版本：v1.1.0（对齐上游 v1.7.1 的移动端播放器交互）
+- 构建产物：未签名 IPA（用 Sideloadly / LiveContainer / AltStore 安装）
 
 ---
 
@@ -27,7 +28,9 @@
   - 影库/房间：`GET /api/v1/play/{fid}?client=apk` 或 `GET /api/v1/rooms/{roomId}/play?client=apk&episode_id=...`
   - 分享预览：`POST /api/v1/preview/prepare` → `POST /api/v1/preview/{id}/switch-share-file`（会话失效时自动重建）+ 60s 心跳 + 退出时 `DELETE /api/v1/preview/{id}`
   - 观看历史：每 10s 与退出时 `PUT /api/v1/history`（`media_key / title / quark_fid / episode_name / position_sec / duration_sec / poster_path / share_url / share_pwd / share_fid`）
-- **播放格式策略**：Android 端有 libmpv 兜底，iOS 的 AVPlayer 不能解 MKV / 原盘 REMUX，因此 iOS 端**优先播放服务端签发的 HLS 转码流**（`transcodes[].m3u8_url`，即 `/api/v1/stream/m3u8/{fid}?res=...&token=...`），按「设置 → 默认清晰度」或服务端 `recommended_resolution` 选择最接近的档位；只有当原片是 MP4/MOV 且没有转码流时才回退到原画直链。
+- **播放格式策略**：Android 端有 libmpv 兜底，iOS 的 AVPlayer 不能解 MKV / 原盘 REMUX，因此 iOS 端**优先播放服务端签发的 HLS 转码流**（`transcodes[].m3u8_url`，即 `/api/v1/stream/m3u8/{fid}?res=...&token=...`），按「设置 → 默认起播画质」或服务端 `recommended_resolution` 选择最接近的档位；只有当原片是 MP4/MOV 且没有转码流时才回退到原画直链。
+- **画质切换（v1.1.0）**：照搬官方 Android 端 `showQualityPicker()` 的逻辑，把 `/api/v1/play` 返回的 `original`（仅 MP4/MOV 可播时列出）与 `transcodes` 逐档枚举成画质列表，点右上角画质胶囊即可切换；切换时保留当前播放进度与倍速，切集自动沿用手动选择的画质。
+- **为什么没移植 macOS 播放器**：上游桌面端是 Rust/Tauri 壳 + 内置 mpv 0.42（IPC + ASS 自绘 OSC + 本地多线程 Range 代理 + 鼠标/快捷键/窗口拖拽），属于桌面形态；iOS 禁止执行外部二进制，mpv 无法直接套用，交互模型也不同。因此移动端形态对齐官方 Android（Media3 ↔ AVPlayer），只借鉴桌面端的「默认起播画质」和画质胶囊设计。
 - **退出播放**：先落盘历史 → 销毁预览会话（非影库的临时预览）→ 回调 `window.__mooncastNativeCallback('onPlayerClosed', {...})`，网页端随即刷新「继续观看」。
 
 ## 2. 功能清单
@@ -36,7 +39,7 @@
 
 - 首次启动：服务器地址填写、规范化（自动补 `http://`、去掉路径/Hash/多余斜杠）、`/api/v1/health` 连通性检测、最近使用记录、忽略检测仍然进入
 - 网页端全部功能（登录/注册/验证码、发现、搜片、片库、追更、一起看房间控制台、设置、密码修改等均为网页端原生能力）
-- 原生播放器：HLS 转码优先、自动续播（`resumeSec`）、选集面板、自动连播下一集、上一集/下一集、拖动进度、0.5x–2.0x 倍速、缓冲/加载/错误状态、横屏、后台音频
+- 原生播放器：HLS 转码优先、**画质切换（原画 MP4 / 4K / 1080P / 720P …，切集沿用，保留进度）**、**横屏全屏按钮 + 双击画面切换横竖屏**、自动续播（`resumeSec`）、选集面板、自动连播下一集、上一集/下一集、拖动进度、0.5x–2.0x 倍速、缓冲/加载/错误状态、后台音频
 - 原生桥：`openServerSettings` → 原生「客户端设置」面板（修改服务器、重新加载、清除登录状态、默认清晰度、复制诊断日志、关于）
 - 登录令牌与 WKWebView Cookie 双向同步，原生请求同时携带 `Authorization: Bearer` 与 `Cookie`
 - 浅色/深色主题跟随网页端，状态栏图标自动反色
@@ -46,7 +49,7 @@
 - 外挂字幕 / 在线字幕 / PGS 图形字幕、弹幕（原生播放器不渲染这些，转码 HLS 内嵌字幕以服务端为准）
 - 「一起看」在原生播放器内的进度同步（房间模式目前按普通点播播放，不参与 WebSocket 同步；可在网页端使用房间播放）
 - 原盘 MKV / REMUX / 杜比视界直通（依赖服务器 HLS 转码；服务器未返回转码流时会给出明确错误提示）
-- 画质手动切换（走「设置 → 默认清晰度」）、应用内更新（`checkUpdate` 仅提示）
+- 应用内更新（`checkUpdate` 仅提示）
 - iPad 原生适配（目标设备为 iPhone，iPad 以兼容模式运行）
 - App Store 上架（私有云影院类应用不适合公开审核，仅面向自用侧载）
 
@@ -76,7 +79,7 @@ mooncast-ios/
     │   ├── ServerSetupView.swift    # 首次启动引导页
     │   └── SettingsView.swift       # 客户端设置面板
     └── Player/
-        ├── StreamResolver.swift     # 选流：HLS 优先、MP4/MOV 兜底
+        ├── StreamResolver.swift     # 选流：枚举全部可播画质（HLS 优先、MP4/MOV 兜底）
         ├── PlayerViewModel.swift    # 播放器 UI 状态
         ├── PlayerOverlayView.swift  # 自定义播放控件（SwiftUI）
         └── NativePlayerViewController.swift # AVPlayer 播放/取流/历史/预览会话
@@ -127,8 +130,8 @@ AltStore 也可以：Windows 上装 AltServer（同样需要 iTunes/iCloud 桌�
 
 1. 打开 App，填写你的月映服务地址，例如 `http://192.168.1.10:5220` 或 `https://moon.example.com`（自动补全 `http://`、自动去掉 `/#/` 等后缀）。
 2. 点「测试并进入」→ 通过 `/api/v1/health` 检测后进入主界面；登录、搜片、收藏、追更都在页面里完成（与网页端一致）。
-3. 在任意详情页点击播放：若检测到原生壳，会自动弹出原生播放器；右上角可选集、底部可拖动进度/倍速/切集。
-4. 网页端「我的 → 客户端设置」→ 打开原生设置面板，可改服务器、清登录、选默认清晰度、复制诊断日志。
+3. 在任意详情页点击播放：若检测到原生壳，会自动弹出原生播放器；右上角可点画质胶囊切分辨率 / 选集，底部可拖动进度、切倍速、点右下角按钮（或双击画面）切换横屏全屏。
+4. 网页端「我的 → 客户端设置」→ 打开原生设置面板，可改服务器、清登录、选默认起播画质、复制诊断日志。
 
 ## 7. 已知限制与排错
 
@@ -143,7 +146,7 @@ AltStore 也可以：Windows 上装 AltServer（同样需要 iTunes/iCloud 桌�
 
 ### 服务端兼容性
 
-- 对照检查的接口版本：上游 GitHub 主分支（v1.7.0 源码）与 v1.6.0 源码，`/api/v1/play/{fid}?client=apk`、`/preview/prepare`、`/preview/{id}/switch-share-file`、`/preview/{id}/heartbeat`、`DELETE /preview/{id}`、`/history`、`/rooms/{id}/play`、`/auth/me`、`/health` 的路径、请求体与响应字段完全一致。
+- 对照检查的接口版本：上游 GitHub v1.7.1 / v1.7.0 / v1.6.0 源码，`/api/v1/play/{fid}?client=apk`、`/preview/prepare`、`/preview/{id}/switch-share-file`、`/preview/{id}/heartbeat`、`DELETE /preview/{id}`、`/history`、`/rooms/{id}/play`、`/auth/me`、`/health` 的路径、请求体与响应字段完全一致；画质选项与切换逻辑对照 v1.7.1 的 `MoonCastPlayerActivity.kt` 与 `internal/quark/play302.go`。
 - 前端桥接契约（`MoonCastNative`、`openPlayer` 载荷字段、`onPlayerClosed` / `onPreviewDestroyed` 回调）按 v1.6.0 / v1.7.0 的 `web/src/utils/nativeBridge.ts` 与 `App.tsx` 实现。
 
 ## 8. 开发说明

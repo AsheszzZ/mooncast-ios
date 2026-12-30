@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Custom playback overlay: top bar (close / title / quality / 选集), center loading & error states,
-/// bottom transport bar (seek slider, prev / play / next, speed, time labels).
+/// Custom playback overlay modelled on the official Android mobile player:
+/// top bar (close / title / quality / 选集), center loading & error states,
+/// bottom transport bar (seek, prev / play / next, speed, fullscreen / rotate).
 struct PlayerOverlayView: View {
     @ObservedObject var model: PlayerViewModel
     @State private var dragging = false
@@ -9,7 +10,9 @@ struct PlayerOverlayView: View {
 
     var body: some View {
         ZStack {
-            chrome
+            GeometryReader { geo in
+                chrome(insets: geo.safeAreaInsets)
+            }
             centerState
         }
         .foregroundColor(.white)
@@ -20,31 +23,34 @@ struct PlayerOverlayView: View {
         .sheet(isPresented: $model.showEpisodes) {
             episodeSheet
         }
+        .sheet(isPresented: $model.showQualityPicker) {
+            qualitySheet
+        }
     }
 
     // MARK: - Chrome (top bar + bottom bar + gradients)
 
     private var chromeOpacity: Double {
-        (model.controlsVisible || model.isLoading || model.errorMessage != nil || !model.isPlaying) ? 1.0 : 0.0
+        (model.controlsVisible || model.isLoading || model.errorMessage != nil || !model.isPlaying || model.isSwitchingQuality) ? 1.0 : 0.0
     }
 
-    private var chrome: some View {
+    private func chrome(insets: EdgeInsets) -> some View {
         VStack(spacing: 0) {
-            topBar
+            topBar(insets: insets)
             Spacer(minLength: 0)
-            bottomBar
+            bottomBar(insets: insets)
         }
         .background(
             VStack(spacing: 0) {
                 LinearGradient(
-                    colors: [Color.black.opacity(0.7), Color.black.opacity(0.0)],
+                    colors: [Color.black.opacity(0.72), Color.black.opacity(0.0)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
                 .frame(height: 150)
                 Spacer(minLength: 0)
                 LinearGradient(
-                    colors: [Color.black.opacity(0.0), Color.black.opacity(0.82)],
+                    colors: [Color.black.opacity(0.0), Color.black.opacity(0.84)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
@@ -52,12 +58,12 @@ struct PlayerOverlayView: View {
             }
         )
         .opacity(chromeOpacity)
-        .allowsHitTesting(model.controlsVisible || model.isLoading || model.errorMessage != nil)
+        .allowsHitTesting(model.controlsVisible || model.isLoading || model.errorMessage != nil || model.isSwitchingQuality)
         .animation(.easeInOut(duration: 0.2), value: model.controlsVisible)
     }
 
-    private var topBar: some View {
-        HStack(alignment: .center, spacing: 12) {
+    private func topBar(insets: EdgeInsets) -> some View {
+        HStack(alignment: .center, spacing: 10) {
             glassButton(systemName: "xmark") {
                 model.onClose?()
             }
@@ -72,16 +78,8 @@ struct PlayerOverlayView: View {
                         .lineLimit(1)
                 }
             }
-            Spacer(minLength: 8)
-            if !model.streamLabel.isEmpty && !model.isLoading {
-                Text(model.streamLabel)
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundColor(Color.white.opacity(0.88))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(Capsule().fill(Color.white.opacity(0.14)))
-                    .lineLimit(1)
-            }
+            Spacer(minLength: 6)
+            qualityButton
             if model.canShowEpisodeList {
                 Button(action: {
                     model.onUserInteraction?()
@@ -101,32 +99,63 @@ struct PlayerOverlayView: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 6)
+        .padding(.horizontal, 14 + max(insets.leading, insets.trailing))
+        .padding(.top, 6 + insets.top)
     }
 
-    private var bottomBar: some View {
+    @ViewBuilder private var qualityButton: some View {
+        if model.canShowQualityPicker {
+            Button(action: {
+                model.onUserInteraction?()
+                model.showQualityPicker = true
+            }) {
+                HStack(spacing: 4) {
+                    Text(shortQualityLabel(model.streamLabel))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .bold))
+                }
+                .foregroundColor(.white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(Capsule().fill(Theme.accent.opacity(0.28)))
+                .overlay(Capsule().stroke(Theme.accent.opacity(0.55), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+        } else if !model.streamLabel.isEmpty && !model.isLoading {
+            Text(model.streamLabel)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundColor(Color.white.opacity(0.88))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(Color.white.opacity(0.14)))
+                .lineLimit(1)
+        }
+    }
+
+    private func bottomBar(insets: EdgeInsets) -> some View {
         VStack(spacing: 6) {
             if !model.isLoading && model.errorMessage == nil {
                 seekBar
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     Text(formatTime(displayPosition))
                         .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                         .foregroundColor(Color.white.opacity(0.82))
-                        .frame(minWidth: 48, alignment: .leading)
+                        .frame(minWidth: 44, alignment: .leading)
 
                     Spacer(minLength: 0)
 
-                    HStack(spacing: 24) {
+                    HStack(spacing: model.isLandscape ? 14 : 20) {
                         if model.hasPrevious {
                             Button(action: {
                                 model.onUserInteraction?()
                                 model.onPrevious?()
                             }) {
                                 Image(systemName: "backward.end.fill")
-                                    .font(.system(size: 16, weight: .semibold))
+                                    .font(.system(size: 15, weight: .semibold))
                                     .foregroundColor(.white)
-                                    .frame(width: 40, height: 40)
+                                    .frame(width: 36, height: 36)
                             }
                             .buttonStyle(.plain)
                         }
@@ -141,11 +170,11 @@ struct PlayerOverlayView: View {
                                         .progressViewStyle(CircularProgressViewStyle(tint: .white))
                                 } else {
                                     Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
-                                        .font(.system(size: 22, weight: .bold))
+                                        .font(.system(size: 21, weight: .bold))
                                         .foregroundColor(.white)
                                 }
                             }
-                            .frame(width: 58, height: 58)
+                            .frame(width: 54, height: 54)
                             .background(Circle().fill(Color.white.opacity(0.16)))
                         }
                         .buttonStyle(.plain)
@@ -156,9 +185,9 @@ struct PlayerOverlayView: View {
                                 model.onNext?()
                             }) {
                                 Image(systemName: "forward.end.fill")
-                                    .font(.system(size: 16, weight: .semibold))
+                                    .font(.system(size: 15, weight: .semibold))
                                     .foregroundColor(.white)
-                                    .frame(width: 40, height: 40)
+                                    .frame(width: 36, height: 36)
                             }
                             .buttonStyle(.plain)
                         }
@@ -167,16 +196,16 @@ struct PlayerOverlayView: View {
                     Spacer(minLength: 0)
 
                     speedMenu
-
+                    fullscreenButton
                     Text(formatTime(model.duration))
                         .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                         .foregroundColor(Color.white.opacity(0.82))
-                        .frame(minWidth: 48, alignment: .trailing)
+                        .frame(minWidth: 44, alignment: .trailing)
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 12)
             }
         }
-        .padding(.bottom, 8)
+        .padding(.bottom, 8 + insets.bottom)
     }
 
     private var seekBar: some View {
@@ -226,16 +255,31 @@ struct PlayerOverlayView: View {
             Text(speedText(model.speed))
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundColor(.white)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 9)
                 .padding(.vertical, 6)
                 .background(Capsule().fill(Color.white.opacity(0.14)))
         }
     }
 
+    private var fullscreenButton: some View {
+        Button(action: {
+            model.onUserInteraction?()
+            model.onToggleFullscreen?()
+        }) {
+            Image(systemName: model.isLandscape ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundColor(.white)
+                .frame(width: 34, height: 30)
+                .background(Capsule().fill(Color.white.opacity(0.14)))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(model.isLandscape ? "恢复竖屏" : "横屏全屏")
+    }
+
     // MARK: - Center state (loading / error / buffering)
 
     @ViewBuilder private var centerState: some View {
-        if model.isLoading {
+        if model.isLoading || model.isSwitchingQuality {
             loadingView
         } else if let message = model.errorMessage {
             errorView(message)
@@ -251,7 +295,7 @@ struct PlayerOverlayView: View {
             ProgressView()
                 .progressViewStyle(CircularProgressViewStyle(tint: .white))
                 .scaleEffect(1.3)
-            Text(model.statusText)
+            Text(model.isSwitchingQuality ? "正在切换画质…" : model.statusText)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundColor(Color.white.opacity(0.86))
                 .multilineTextAlignment(.center)
@@ -287,6 +331,17 @@ struct PlayerOverlayView: View {
                 }
                 .buttonStyle(.plain)
 
+                if model.canShowQualityPicker {
+                    Button(action: { model.showQualityPicker = true }) {
+                        Text("换画质")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.white)
+                            .frame(width: 96, height: 40)
+                            .background(Capsule().fill(Color.white.opacity(0.16)))
+                    }
+                    .buttonStyle(.plain)
+                }
+
                 Button(action: { model.onClose?() }) {
                     Text("返回")
                         .font(.system(size: 14, weight: .semibold))
@@ -309,6 +364,62 @@ struct PlayerOverlayView: View {
                 .stroke(Color.white.opacity(0.10), lineWidth: 1)
         )
         .padding(.horizontal, 22)
+    }
+
+    // MARK: - Quality sheet
+
+    private var qualitySheet: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVStack(spacing: 8) {
+                    ForEach(model.qualityOptions) { option in
+                        Button(action: {
+                            model.onUserInteraction?()
+                            model.showQualityPicker = false
+                            model.onSelectQuality?(option.id)
+                        }) {
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(option.label)
+                                        .font(.system(size: 14, weight: option.id == model.currentQualityId ? .bold : .medium))
+                                        .foregroundColor(option.id == model.currentQualityId ? Theme.accent : Theme.textPrimary)
+                                        .lineLimit(2)
+                                        .multilineTextAlignment(.leading)
+                                    if option.isOriginal {
+                                        Text("仅当原片为 MP4/MOV 时可用")
+                                            .font(.system(size: 11.5))
+                                            .foregroundColor(Theme.textSecondary)
+                                    }
+                                }
+                                Spacer(minLength: 0)
+                                if option.id == model.currentQualityId {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundColor(Theme.accent)
+                                }
+                            }
+                            .padding(12)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(option.id == model.currentQualityId ? Theme.accent.opacity(0.12) : Theme.fieldBackground)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(14)
+            }
+            .background(Theme.screenBackground.ignoresSafeArea())
+            .navigationTitle("画质")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("关闭") {
+                        model.showQualityPicker = false
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 
     // MARK: - Episode sheet
@@ -406,5 +517,10 @@ struct PlayerOverlayView: View {
             text.removeLast()
         }
         return text + "x"
+    }
+
+    private func shortQualityLabel(_ raw: String) -> String {
+        let parts = raw.components(separatedBy: " · ")
+        return parts.first?.nonEmpty ?? (raw.nonEmpty ?? "画质")
     }
 }
